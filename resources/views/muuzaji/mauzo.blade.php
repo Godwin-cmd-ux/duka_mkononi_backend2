@@ -1096,20 +1096,26 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
             // PUT /api/sales/:id edits the sale line and moves stock by the
             // difference. A 404 now means "sale not found / not yours".
             const token = localStorage.getItem('userToken');
-            const quantity = parseInt(editForm.quantity) || selectedSale.sale_items?.[0]?.quantity || 1;
+            const quantity = Number(editForm.quantity);
+            const unitPrice = Number(editForm.unit_price);
+            const newTotal = Math.round(quantity * unitPrice * 100) / 100;
+            if (!Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+                showToast(t('err_invalid_qty'), 'error');
+                return;
+            }
             
             const updateData = {
                 customer_name: editForm.customer_name.trim(),
                 notes: `Mteja: ${editForm.customer_name.trim()}`,
-                total_amount: quantity * (parseFloat(editForm.unit_price) || 0)
+                total_amount: newTotal
             };
             
             if (editForm.sale_item_id) {
                 updateData.sale_items = [{
                     id: editForm.sale_item_id,
                     quantity: quantity,
-                    unit_price: parseFloat(editForm.unit_price) || 0,
-                    total_price: quantity * (parseFloat(editForm.unit_price) || 0)
+                    unit_price: unitPrice,
+                    total_price: newTotal
                 }];
             }
             
@@ -1234,17 +1240,23 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
             if (!el) return;
             // Same quantity resolution as updateSale(), so the live total always
             // matches what saving would produce.
-            const qty = parseFloat(editForm.quantity) || selectedSale?.sale_items?.[0]?.quantity || 1;
+            const parsedQuantity = Number(editForm.quantity);
+            const qty = Number.isInteger(parsedQuantity) && parsedQuantity > 0
+                ? parsedQuantity
+                : (selectedSale?.sale_items?.[0]?.quantity || 1);
             const price = parseFloat(editForm.unit_price) || 0;
-            const total = price > 0 ? qty * price : (selectedSale?.total_amount || 0);
+            const total = price > 0 ? Math.round(qty * price * 100) / 100 : (selectedSale?.total_amount || 0);
             el.innerText = formatCurrency(total);
         }
 
         function renderEditModal() {
             const body = document.getElementById('editModalBody');
             const editUnitPrice = parseFloat(editForm.unit_price) || 0;
-            const editQuantity = parseFloat(editForm.quantity) || selectedSale?.sale_items?.[0]?.quantity || 1;
-            const editTotal = editUnitPrice > 0 ? editQuantity * editUnitPrice : (selectedSale?.total_amount || 0);
+            const parsedEditQuantity = Number(editForm.quantity);
+            const editQuantity = Number.isInteger(parsedEditQuantity) && parsedEditQuantity > 0
+                ? parsedEditQuantity
+                : (selectedSale?.sale_items?.[0]?.quantity || 1);
+            const editTotal = editUnitPrice > 0 ? Math.round(editQuantity * editUnitPrice * 100) / 100 : (selectedSale?.total_amount || 0);
             body.innerHTML = `
                 <div class="form-group">
                     <label class="form-label">${t('label_invoice_number')}</label>
@@ -1256,7 +1268,7 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
                 </div>
                 <div class="form-group">
                     <label class="form-label">${t('label_quantity')}</label>
-                    <input type="number" id="editQuantity" class="form-input" value="${editForm.quantity}">
+                    <input type="number" id="editQuantity" class="form-input" value="${editForm.quantity}" min="1" step="1">
                 </div>
                 <div class="form-group">
                     <label class="form-label">${t('label_selling_price')}</label>

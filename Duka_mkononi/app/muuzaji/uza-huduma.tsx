@@ -61,7 +61,8 @@ export default function UzaHudumaScreen() {
     [services, selectedId]
   );
 
-  const unitCount = Math.max(1, parseInt(units, 10) || 1);
+  const parsedUnits = Number(units);
+  const unitCount = Number.isInteger(parsedUnits) && parsedUnits > 0 ? parsedUnits : 1;
 
   const quantityFor = (productId: string): number => {
     const draft = qtys[selectedId ? `${selectedId}:${productId}` : productId];
@@ -117,6 +118,12 @@ export default function UzaHudumaScreen() {
       return;
     }
 
+    if (!Number.isInteger(parsedUnits) || parsedUnits <= 0
+      || lines.some((line) => !Number.isInteger(line.quantity) || line.quantity < 0)) {
+      Alert.alert(t('huduma.sell_title'), t('huduma.err_qty'));
+      return;
+    }
+
     const consumables = lines
       .filter((line) => line.quantity > 0)
       .map((line) => ({ product_id: line.item.product_id, quantity: line.quantity }));
@@ -130,7 +137,7 @@ export default function UzaHudumaScreen() {
 
     const payload = {
       service_id: selected.id,
-      service_quantity: unitCount,
+      service_quantity: parsedUnits,
       selling_price: priceValue,
       consumables,
       payment_method: 'cash',
@@ -282,7 +289,7 @@ export default function UzaHudumaScreen() {
                     style={styles.priceInput}
                     value={price}
                     onChangeText={setPrice}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     placeholder="0"
                     placeholderTextColor={tc.muted2}
                   />

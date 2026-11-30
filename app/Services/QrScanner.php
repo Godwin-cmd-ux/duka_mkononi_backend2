@@ -180,7 +180,7 @@ final class QrScanner
         array $itemIds,
         string $clientRef
     ): array {
-        return self::call('qr_commit_sale', [
+        return self::call('qr_commit_business_sale', [
             'p_sale_id' => $saleId,
             'p_seller_id' => $sellerId,
             'p_business_id' => $businessId,

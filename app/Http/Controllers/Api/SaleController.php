@@ -11,7 +11,6 @@ use App\Models\SaleItem;
 use App\Models\User;
 use App\Services\QrScanner;
 use App\Services\Roles;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
@@ -94,49 +93,34 @@ class SaleController extends BaseController
             $total_amount = 0;
             $invalidItems = [];
 
-            // Idempotency: a slow network makes the sale button effectively
-            // double-clickable, and both requests passed every stock check
-            // (each saw the pre-sale stock), so selling 2 deducted 4. The
-            // frontend now sends a clientSaleKey per attempt; a retried key
-            // returns the ORIGINAL sale instead of creating a second one.
-            $clientSaleKey = substr(trim((string) $request->input('clientSaleKey', '')), 0, 80);
-            if ($clientSaleKey !== '') {
-                try {
-                    $existing = Sale::where('seller_id', $userId)
-                        ->where('notes', 'like', 'ai_dup_' . $clientSaleKey . '%')
-                        ->select(['id', 'invoice_number', 'total_amount'])
-                        ->first();
-                    if ($existing) {
-                        $this->log($userId, 'SALE_DUPLICATE_SUPPRESSED', '/api/sales', [
-                            'clientSaleKey' => $clientSaleKey,
-                            'sale_id' => $existing->id,
-                        ], $this->ip($request), 'success');
-                        return $this->json([
-                            'success' => true,
-                            'duplicate' => true,
-                            'message' => 'Mauzo haya yameshahifadhiwa tayari.',
-                            'invoice_number' => $existing->invoice_number,
-                            'sale' => $existing->toArray(),
-                        ], 200);
-                    }
-                } catch (\Throwable $e) {
-                }
+            // The database serializes retries by this exact key. Do not use a
+            // notes-prefix lookup here: "cart-1" must not match "cart-10".
+            $clientSaleKey = trim((string) $request->input('clientSaleKey', ''));
+            if ($clientSaleKey !== '' && (strlen($clientSaleKey) > 80 || preg_match('/[|\s]/', $clientSaleKey) === 1)) {
+                return $this->json([
+                    'success' => false,
+                    'error' => 'Kumbukumbu ya mauzo si sahihi',
+                    'code' => 'INVALID_CLIENT_SALE_KEY',
+                ], 400);
             }
 
             foreach ($items as $item) {
+                $quantity = is_numeric($item['quantity'] ?? null) ? (float) $item['quantity'] : 0.0;
+                $unitPrice = is_numeric($item['unit_price'] ?? null) ? (float) $item['unit_price'] : 0.0;
+
                 if (!($item['product_id'] ?? null) || !($item['quantity'] ?? null) || !($item['unit_price'] ?? null)) {
                     $invalidItems[] = ['item' => $item, 'reason' => 'Incomplete data'];
                 }
 
-                if (!is_numeric($item['quantity'] ?? null) || (float) $item['quantity'] <= 0) {
+                if (!is_finite($quantity) || $quantity <= 0 || $quantity != floor($quantity)) {
                     $invalidItems[] = ['item' => $item, 'reason' => 'Invalid quantity'];
                 }
 
-                if (!is_numeric($item['unit_price'] ?? null) || (float) $item['unit_price'] <= 0) {
+                if (!is_finite($unitPrice) || $unitPrice <= 0) {
                     $invalidItems[] = ['item' => $item, 'reason' => 'Invalid unit price'];
                 }
 
-                $total_amount += ((float) ($item['quantity'] ?? 0)) * ((float) ($item['unit_price'] ?? 0));
+                $total_amount += $quantity * $unitPrice;
             }
 
             if (count($invalidItems) > 0) {
@@ -318,169 +302,28 @@ class SaleController extends BaseController
                 }
             }
 
-            if ($hasFridgeAllocations) {
-                // A crafted request must not deduct fridge stock through the
-                // sales endpoint while the fridge module is switched off.
-                if (! \App\Services\BusinessSettings::enabled('fridge', $this->businessId($request))) {
-                    return $this->json([
-                        'success' => false,
-                        'error' => 'Kipengele cha friji kimezimwa na msimamizi wa biashara.',
-                        'code' => 'FEATURE_DISABLED',
-                        'feature' => 'fridge',
-                    ], 403);
-                }
-
-                return $this->storeWithFridgeAllocations(
-                    $request,
-                    $items,
-                    $userId,
-                    $writeBranchId,
-                    $customer_id,
-                    $sale_date,
-                    $payment_method,
-                    $notes,
-                    $clientSaleKey,
-                    $invoice_number
-                );
-            }
-
-            $now = $this->isoNow();
-            $newSaleId = Str::uuid()->toString();
-
-            $saleData = [
-                'id' => $newSaleId,
-                'seller_id' => $userId,
-                'branch_id' => $writeBranchId,
-                'customer_id' => $customer_id ?: null,
-                'sale_date' => $sale_date ?: gmdate('Y-m-d'),
-                'total_amount' => $total_amount,
-                'payment_method' => $payment_method ?: 'cash',
-                'notes' => $notes ?: null,
-                'invoice_number' => $invoice_number,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ];
-
-            // Stamp an idempotency marker into notes so a retried request
-            // (same clientSaleKey) can be recognized even if the first
-            // request's response never reached the client. The original
-            // user-visible notes are preserved after the marker.
-            if ($clientSaleKey !== '') {
-                $saleData['notes'] = 'ai_dup_' . $clientSaleKey . ($saleData['notes'] ? ' | ' . $saleData['notes'] : '');
-            }
-
-            try {
-                Sale::create($saleData);
-            } catch (QueryException $e) {
-                $this->log($userId, 'SALE_CREATE_FAILED', '/api/sales', [
-                    'reason' => 'Database error',
-                    'error' => $e->getMessage(),
-                ], $this->ip($request), 'failed');
-
+            if ($hasFridgeAllocations && ! \App\Services\BusinessSettings::enabled('fridge', $this->businessId($request))) {
                 return $this->json([
                     'success' => false,
-                    'error' => 'Hitilafu ya kuhifadhi rekodi ya mauzo',
-                    'details' => $e->getMessage(),
-                    'code' => 'SALE_SAVE_ERROR',
-                ], 500);
+                    'error' => 'Kipengele cha friji kimezimwa na msimamizi wa biashara.',
+                    'code' => 'FEATURE_DISABLED',
+                    'feature' => 'fridge',
+                ], 403);
             }
 
-            $saleItems = [];
-            foreach ($items as $item) {
-                $saleItems[] = [
-                    'id' => Str::uuid()->toString(),
-                    'sale_id' => $newSaleId,
-                    'product_id' => $item['product_id'],
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['unit_price'],
-                    'total_price' => ((float) $item['quantity']) * ((float) $item['unit_price']),
-                    'created_at' => $now,
-                ];
-            }
-
-            try {
-                SaleItem::insert($saleItems);
-            } catch (QueryException $e) {
-                Sale::where('id', $newSaleId)->delete();
-
-                $this->log($userId, 'SALE_CREATE_FAILED', '/api/sales', [
-                    'reason' => 'Sale items error',
-                    'error' => $e->getMessage(),
-                ], $this->ip($request), 'failed');
-
-                return $this->json([
-                    'success' => false,
-                    'error' => 'Hitilafu ya kuhifadhi bidhaa za mauzo',
-                    'details' => $e->getMessage(),
-                    'code' => 'SALE_ITEMS_SAVE_ERROR',
-                ], 500);
-            }
-
-            $stockUpdates = [];
-            foreach ($items as $item) {
-                // Re-read immediately before writing. The write is a plain
-                // absolute assignment of (fresh stock - sold qty); we never
-                // write back a stock value captured before the sale rows were
-                // inserted, so concurrent sales cannot resurrect old stock.
-                $currentProduct = Product::where('id', $item['product_id'])->select(['stock'])->first();
-
-                if ($currentProduct) {
-                    $newStock = $currentProduct->stock - ((float) $item['quantity']);
-
-                    try {
-                        Product::where('id', $item['product_id'])->update([
-                            'stock' => $newStock,
-                            'updated_at' => $this->isoNow(),
-                        ]);
-
-                        $stockUpdates[] = [
-                            'product_id' => $item['product_id'],
-                            'old_stock' => $currentProduct->stock,
-                            'new_stock' => $newStock,
-                            'quantity_sold' => $item['quantity'],
-                        ];
-                    } catch (\Throwable $th) {
-                    }
-                }
-            }
-
-            if ($customer_id) {
-                $currentCustomer = Customer::where('id', $customer_id)->select(['total_purchases', 'purchases_count'])->first();
-
-                if ($currentCustomer) {
-                    $newTotalPurchases = ($currentCustomer->total_purchases ?? 0) + $total_amount;
-                    $newPurchasesCount = ($currentCustomer->purchases_count ?? 0) + 1;
-
-                    Customer::where('id', $customer_id)->update([
-                        'total_purchases' => $newTotalPurchases,
-                        'purchases_count' => $newPurchasesCount,
-                        'last_purchase_date' => $this->isoNow(),
-                        'updated_at' => $this->isoNow(),
-                    ]);
-                }
-            }
-
-            $completeSaleRow = Sale::where('id', $newSaleId)->first();
-            $hydrated = $completeSaleRow ? $this->attachRelations([$completeSaleRow->toArray()])[0] : null;
-
-            $completeSale = $hydrated ?: ['id' => $newSaleId, 'invoice_number' => $invoice_number];
-
-            $this->log($userId, 'SALE_CREATE', '/api/sales', [
-                'sale_id' => $newSaleId,
-                'invoice_number' => $invoice_number,
-                'total_amount' => $total_amount,
-                'items_count' => count($items),
-                'customer_id' => $customer_id,
-                'stock_updates' => $stockUpdates,
-            ], $this->ip($request), 'success');
-
-            return $this->json([
-                'success' => true,
-                'message' => 'Mauzo yamekamilika kikamilifu!',
-                'invoice_number' => $invoice_number,
-                'unit_price_included' => true,
-                'sale' => $completeSale,
-            ], 201);
+            return $this->storeAtomic(
+                $request,
+                $items,
+                $userId,
+                $writeBranchId,
+                $customer_id,
+                $sale_date,
+                $payment_method,
+                $notes,
+                $clientSaleKey,
+                $invoice_number,
+                $hasFridgeAllocations
+            );
         } catch (\Throwable $e) {
             $this->log($this->userId($request), 'SALE_CREATE_ERROR', '/api/sales', [
                 'error' => $e->getMessage(),
@@ -524,9 +367,9 @@ class SaleController extends BaseController
      *     client's `total_amount` can never make the figures drift;
      *   - a sale may only be edited by the seller who recorded it;
      *   - increasing quantity past available stock is rejected before any write;
-     *   - Supabase/PostgREST has no cross-table transaction, so each write is
-     *     compensated if a later write fails, and the internal
-     *     `ai_dup_<key>` idempotency marker in `notes` is preserved;
+     *   - Supabase/PostgREST has no cross-table transaction, so the edit is
+     *     committed by one PostgreSQL function that locks the sale, lines,
+     *     products and fridge rows; any failure rolls back every write;
      *   - the customer's running totals are adjusted by the total's delta.
      */
     public function update(Request $request, $id)
@@ -544,6 +387,15 @@ class SaleController extends BaseController
                 return $branchError;
             }
             $this->touchLastSeen($userId);
+
+            $businessId = $this->businessId($request);
+            if (! $businessId) {
+                return $this->json([
+                    'success' => false,
+                    'error' => 'Biashara haijulikani; mauzo hayawezi kuhaririwa.',
+                    'code' => 'BUSINESS_REQUIRED',
+                ], 400);
+            }
 
             $saleQuery = $id !== '' ? Sale::where('id', $id)->where('seller_id', $userId) : null;
             if ($saleQuery !== null && $writeBranchId !== null) {
@@ -583,11 +435,11 @@ class SaleController extends BaseController
                     $invalid[] = ['reason' => 'Missing sale item id'];
                     continue;
                 }
-                if ($qty <= 0) {
+                if (!is_finite($qty) || $qty <= 0 || $qty != floor($qty)) {
                     $invalid[] = ['id' => $itemId, 'reason' => 'Invalid quantity'];
                     continue;
                 }
-                if ($unitPrice <= 0) {
+                if (!is_finite($unitPrice) || $unitPrice <= 0) {
                     $invalid[] = ['id' => $itemId, 'reason' => 'Invalid unit price'];
                     continue;
                 }
@@ -657,7 +509,6 @@ class SaleController extends BaseController
 
             // Selling more than exists must fail BEFORE anything is written.
             $plan = self::planStockDeltas($changes, $stockByProduct);
-            $stockDeltas = $plan['deltas'];
             $stockIssues = [];
             foreach ($plan['issues'] as $issue) {
                 $issue['product_name'] = $productNames[(string) $issue['product_id']] ?? null;
@@ -696,12 +547,8 @@ class SaleController extends BaseController
             }
             $newTotal = round($newTotal, 2);
 
-            $now = $this->isoNow();
             $oldTotal = (float) ($sale->total_amount ?? 0);
             $oldNotes = (string) ($sale->notes ?? '');
-            // Kept so a compensated (rolled-back) edit leaves no trace - including
-            // the `updated_at` that the admin preview uses as an edit marker.
-            $oldUpdatedAt = (string) ($sale->updated_at ?? $now);
 
             // Never drop the internal double-submit marker store() wrote into notes.
             $marker = '';
@@ -719,130 +566,41 @@ class SaleController extends BaseController
                 $newNotes = $incomingNotes;
             }
 
-            // ---- 4. Write the sale header (notes + recomputed total) ------
+            // ---- 4. Commit the edit in one database transaction -----------
+            $rpcItems = [];
+            foreach ($changes as $change) {
+                $rpcItems[] = [
+                    'id' => $change['id'],
+                    'quantity' => $change['new_quantity'],
+                    'unit_price' => $change['unit_price'],
+                ];
+            }
+
             try {
-                Sale::where('id', $sale->id)->where('seller_id', $userId)->update([
-                    'notes' => $newNotes !== '' ? $newNotes : null,
-                    'total_amount' => $newTotal,
-                    'updated_at' => $now,
+                $result = \App\Services\Supabase::callFunction('edit_pos_sale', [
+                    'p_sale_id' => $sale->id,
+                    'p_seller_id' => $userId,
+                    'p_business_id' => $businessId,
+                    'p_branch_id' => $writeBranchId,
+                    'p_items' => $rpcItems,
+                    'p_notes' => $newNotes !== '' ? $newNotes : null,
                 ]);
             } catch (\Throwable $e) {
                 $this->log($userId, 'SALE_UPDATE_FAILED', '/api/sales/' . $sale->id, [
-                    'reason' => 'Sale header write failed',
+                    'reason' => 'Atomic sale edit failed',
                     'error' => $e->getMessage(),
                 ], $this->ip($request), 'failed');
 
+                $stockFailure = preg_match('/stock|hitoshi|kiasi|vipande|tawi/i', $e->getMessage()) === 1;
+
                 return $this->json([
                     'success' => false,
-                    'error' => 'Imeshindikana kuhifadhi mabadiliko ya mauzo',
-                    'code' => 'SALE_UPDATE_ERROR',
-                ], 500);
+                    'error' => $stockFailure ? $e->getMessage() : 'Imeshindikana kuhifadhi mabadiliko ya mauzo',
+                    'code' => $stockFailure ? 'STOCK_ISSUES' : 'SALE_UPDATE_ERROR',
+                ], $stockFailure ? 422 : 500);
             }
 
-            // ---- 5. Write the sale lines ---------------------------------
-            $appliedItems = [];
-            foreach ($changes as $change) {
-                try {
-                    SaleItem::where('id', $change['id'])->where('sale_id', $sale->id)->update([
-                        'quantity' => $change['new_quantity'],
-                        'unit_price' => $change['unit_price'],
-                        'total_price' => round($change['new_quantity'] * $change['unit_price'], 2),
-                    ]);
-                    $appliedItems[] = $change;
-                } catch (\Throwable $e) {
-                    $this->revertSaleItems($sale->id, $appliedItems, $now);
-                    $this->revertSaleHeader($sale->id, $userId, $oldNotes, $oldTotal, $oldUpdatedAt);
-
-                    $this->log($userId, 'SALE_UPDATE_FAILED', '/api/sales/' . $sale->id, [
-                        'reason' => 'Sale item write failed',
-                        'error' => $e->getMessage(),
-                    ], $this->ip($request), 'failed');
-
-                    return $this->json([
-                        'success' => false,
-                        'error' => 'Imeshindikana kuhifadhi bidhaa za mauzo',
-                        'code' => 'SALE_ITEMS_UPDATE_ERROR',
-                    ], 500);
-                }
-            }
-
-            // ---- 6. Move stock by the difference ONLY --------------------
-            $stockUpdates = [];
-            foreach ($stockDeltas as $productId => $delta) {
-                if (abs($delta) < 0.00001) {
-                    continue;
-                }
-
-                // Re-read right before writing and store an absolute, fresh
-                // value (same rule as store()) so a concurrent sale cannot be
-                // resurrected from a stock number read earlier.
-                $current = Product::where('id', $productId)->select(['stock'])->first();
-                if (!$current) {
-                    continue;
-                }
-
-                $oldStock = (float) ($current->stock ?? 0);
-                $newStock = $oldStock - $delta; // increase => delta>0 => stock down
-                if ($newStock < 0) {
-                    $newStock = 0;
-                }
-
-                try {
-                    Product::where('id', $productId)->update([
-                        'stock' => $newStock,
-                        'updated_at' => $now,
-                    ]);
-
-                    $stockUpdates[] = [
-                        'product_id' => $productId,
-                        'quantity_change' => $delta,
-                        'old_stock' => $oldStock,
-                        'new_stock' => $newStock,
-                    ];
-                } catch (\Throwable $e) {
-                    foreach (array_reverse($stockUpdates) as $applied) {
-                        try {
-                            Product::where('id', $applied['product_id'])->update([
-                                'stock' => $applied['old_stock'],
-                                'updated_at' => $now,
-                            ]);
-                        } catch (\Throwable $rollbackError) {
-                        }
-                    }
-                    $this->revertSaleItems($sale->id, $appliedItems, $now);
-                    $this->revertSaleHeader($sale->id, $userId, $oldNotes, $oldTotal, $oldUpdatedAt);
-
-                    $this->log($userId, 'SALE_UPDATE_FAILED', '/api/sales/' . $sale->id, [
-                        'reason' => 'Stock write failed',
-                        'error' => $e->getMessage(),
-                    ], $this->ip($request), 'failed');
-
-                    return $this->json([
-                        'success' => false,
-                        'error' => 'Imeshindikana kusasisha stoo',
-                        'code' => 'STOCK_UPDATE_ERROR',
-                    ], 500);
-                }
-            }
-
-            // ---- 7. Keep the customer's running totals honest -------------
-            if ($sale->customer_id) {
-                $customerDelta = $newTotal - $oldTotal;
-                if (abs($customerDelta) > 0.00001) {
-                    $customer = Customer::where('id', $sale->customer_id)->select(['total_purchases'])->first();
-                    if ($customer) {
-                        $newTotalPurchases = max(0, (float) ($customer->total_purchases ?? 0) + $customerDelta);
-                        try {
-                            Customer::where('id', $sale->customer_id)->update([
-                                'total_purchases' => $newTotalPurchases,
-                                'updated_at' => $now,
-                            ]);
-                        } catch (\Throwable $e) {
-                            // Best effort: the sale itself is already saved correctly.
-                        }
-                    }
-                }
-            }
+            $stockUpdates = is_array($result['stock_updates'] ?? null) ? $result['stock_updates'] : [];
 
             $updatedSale = Sale::where('id', $sale->id)->first();
             $hydrated = $updatedSale ? $this->attachRelations([$updatedSale->toArray()])[0] : null;
@@ -883,24 +641,6 @@ class SaleController extends BaseController
             ], $this->ip($request), 'failed');
 
             return $this->dbError($e);
-        }
-    }
-
-    /**
-     * Compensating write: restore sale lines already applied in this request.
-     * PostgREST has no transaction, so a failed later step must undo earlier ones.
-     */
-    private function revertSaleItems(string $saleId, array $appliedItems, string $now): void
-    {
-        foreach (array_reverse($appliedItems) as $applied) {
-            try {
-                SaleItem::where('id', $applied['id'])->where('sale_id', $saleId)->update([
-                    'quantity' => $applied['old_quantity'],
-                    'unit_price' => $applied['old_unit_price'],
-                    'total_price' => round($applied['old_quantity'] * $applied['old_unit_price'], 2),
-                ]);
-            } catch (\Throwable $e) {
-            }
         }
     }
 
@@ -959,23 +699,6 @@ class SaleController extends BaseController
     }
 
     /**
-     * Compensating write: restore the sale header (notes + total).
-     */
-    private function revertSaleHeader(string $saleId, ?string $userId, string $oldNotes, float $oldTotal, string $oldUpdatedAt): void
-    {
-        try {
-            Sale::where('id', $saleId)->where('seller_id', $userId)->update([
-                'notes' => $oldNotes !== '' ? $oldNotes : null,
-                'total_amount' => $oldTotal,
-                // Restore the original timestamp, not now(): otherwise a failed
-                // edit would still look like an edit to the admin preview.
-                'updated_at' => $oldUpdatedAt,
-            ]);
-        } catch (\Throwable $e) {
-        }
-    }
-
-    /**
      * Commit a sale that contains individually scanned physical items.
      *
      * The database function derives each product's stock allocation from where
@@ -1005,27 +728,6 @@ class SaleController extends BaseController
                 'error' => 'Biashara haijulikani; vipande vilivyoskaniwa haviwezi kuthibitishwa.',
                 'code' => 'BUSINESS_REQUIRED',
             ], 400);
-        }
-
-        // Idempotency: a retried submission (same key) returns the original
-        // sale instead of trying to sell the same physical units again.
-        if ($clientSaleKey !== '') {
-            try {
-                $existing = Sale::where('seller_id', $userId)
-                    ->where('notes', 'like', 'ai_dup_' . $clientSaleKey . '%')
-                    ->select(['id', 'invoice_number', 'total_amount'])
-                    ->first();
-                if ($existing) {
-                    return $this->json([
-                        'success' => true,
-                        'duplicate' => true,
-                        'message' => 'Mauzo haya yameshahifadhiwa tayari.',
-                        'invoice_number' => $existing->invoice_number,
-                        'sale' => $existing->toArray(),
-                    ], 200);
-                }
-            } catch (\Throwable $e) {
-            }
         }
 
         // Every product on the sale must belong to this business and branch.
@@ -1101,25 +803,31 @@ class SaleController extends BaseController
             ], 422);
         }
 
+        $saleId = (string) ($result['sale']['id'] ?? $result['sale_id'] ?? $saleId);
+        $duplicate = (bool) ($result['duplicate'] ?? false);
         $saleRow = Sale::where('id', $saleId)->first();
         $hydrated = $saleRow ? $this->attachRelations([$saleRow->toArray()])[0] : ($result['sale'] ?? null);
+        $stockUpdates = is_array($result['stock_updates'] ?? null) ? $result['stock_updates'] : [];
 
-        $this->log($userId, 'SALE_CREATE', '/api/sales', [
+        $this->log($userId, $duplicate ? 'SALE_DUPLICATE_SUPPRESSED' : 'SALE_CREATE', '/api/sales', [
             'sale_id' => $saleId,
-            'invoice_number' => $invoice_number,
+            'invoice_number' => $hydrated['invoice_number'] ?? $invoice_number,
             'items_count' => count($rpcItems),
             'scanned_items' => count($itemIds),
             'total_amount' => $result['total_amount'] ?? null,
+            'stock_updates' => $stockUpdates,
         ], $this->ip($request), 'success');
 
         return $this->json([
             'success' => true,
-            'message' => 'Mauzo yamekamilika kikamilifu!',
-            'invoice_number' => $invoice_number,
+            'duplicate' => $duplicate,
+            'message' => $duplicate ? 'Mauzo haya yameshahifadhiwa tayari.' : 'Mauzo yamekamilika kikamilifu!',
+            'invoice_number' => $hydrated['invoice_number'] ?? $invoice_number,
             'unit_price_included' => true,
             'scanned_items_sold' => (int) ($result['items_sold'] ?? count($itemIds)),
             'sale' => $hydrated,
-        ], 201);
+            'stock_updates' => $stockUpdates,
+        ], $duplicate ? 200 : 201);
     }
 
     /**
@@ -1167,14 +875,9 @@ class SaleController extends BaseController
     }
 
     /**
-     * Create a sale atomically when at least one line is served from a fridge.
-     *
-     * The RPC locks every product and fridge stock row, re-validates the
-     * allocations, inserts the sale + lines + allocation history, decrements
-     * products.stock once per product and fridge_stock once per source, and
-     * updates the customer totals - all in one transaction.
+     * Commit every non-scanned sale through one database transaction.
      */
-    private function storeWithFridgeAllocations(
+    private function storeAtomic(
         Request $request,
         array $items,
         string $userId,
@@ -1184,13 +887,14 @@ class SaleController extends BaseController
         $payment_method,
         $notes,
         string $clientSaleKey,
-        string $invoice_number
+        string $invoice_number,
+        bool $hasFridgeAllocations
     ) {
         $businessId = $this->businessId($request);
         if (! $businessId) {
             return $this->json([
                 'success' => false,
-                'error' => 'Biashara haijulikani; mgawanyo wa friji hauwezi kuthibitishwa.',
+                'error' => 'Biashara haijulikani; mauzo hayawezi kuthibitishwa.',
                 'code' => 'BUSINESS_REQUIRED',
             ], 400);
         }
@@ -1226,7 +930,7 @@ class SaleController extends BaseController
         }
 
         try {
-            $result = \App\Services\Supabase::callFunction('create_pos_sale', [
+            $result = \App\Services\Supabase::callFunction('create_business_sale', [
                 'p_sale_id' => $saleId,
                 'p_seller_id' => $userId,
                 'p_business_id' => $businessId,
@@ -1237,37 +941,53 @@ class SaleController extends BaseController
                 'p_payment_method' => $payment_method ?: 'cash',
                 'p_notes' => $rpcNotes,
                 'p_items' => $rpcItems,
+                'p_client_sale_key' => $clientSaleKey !== '' ? $clientSaleKey : null,
             ]);
         } catch (\Throwable $e) {
             $this->log($userId, 'SALE_CREATE_FAILED', '/api/sales', [
-                'reason' => 'Fridge allocation RPC failed',
+                'reason' => 'Atomic sale RPC failed',
                 'error' => $e->getMessage(),
             ], $this->ip($request), 'failed');
 
             return $this->json([
                 'success' => false,
                 'error' => $e->getMessage(),
-                'code' => 'FRIDGE_STOCK_ERROR',
+                'code' => 'SALE_STOCK_ERROR',
             ], 422);
         }
 
+        $saleId = (string) ($result['sale']['id'] ?? $result['sale_id'] ?? $saleId);
+        $duplicate = (bool) ($result['duplicate'] ?? false);
         $saleRow = Sale::where('id', $saleId)->first();
         $hydrated = $saleRow ? $this->attachRelations([$saleRow->toArray()])[0] : ($result['sale'] ?? null);
+        $stockUpdates = is_array($result['stock_updates'] ?? null) ? $result['stock_updates'] : [];
 
-        $this->log($userId, 'SALE_CREATE', '/api/sales', [
-            'sale_id' => $saleId,
-            'invoice_number' => $invoice_number,
-            'items_count' => count($rpcItems),
-            'fridge_allocations' => true,
-        ], $this->ip($request), 'success');
+        if ($duplicate) {
+            $this->log($userId, 'SALE_DUPLICATE_SUPPRESSED', '/api/sales', [
+                'clientSaleKey' => $clientSaleKey,
+                'sale_id' => $saleId,
+            ], $this->ip($request), 'success');
+        } else {
+            $this->log($userId, 'SALE_CREATE', '/api/sales', [
+                'sale_id' => $saleId,
+                'invoice_number' => $invoice_number,
+                'total_amount' => $result['total_amount'] ?? null,
+                'items_count' => count($rpcItems),
+                'customer_id' => $customer_id,
+                'fridge_allocations' => $hasFridgeAllocations,
+                'stock_updates' => $stockUpdates,
+            ], $this->ip($request), 'success');
+        }
 
         return $this->json([
             'success' => true,
-            'message' => 'Mauzo yamekamilika kikamilifu!',
-            'invoice_number' => $invoice_number,
+            'duplicate' => $duplicate,
+            'message' => $duplicate ? 'Mauzo haya yameshahifadhiwa tayari.' : 'Mauzo yamekamilika kikamilifu!',
+            'invoice_number' => $hydrated['invoice_number'] ?? $invoice_number,
             'unit_price_included' => true,
             'sale' => $hydrated,
-        ], 201);
+            'stock_updates' => $stockUpdates,
+        ], $duplicate ? 200 : 201);
     }
 
     private function generateInvoiceNumber($seller_id = null)

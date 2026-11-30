@@ -718,22 +718,23 @@ export default function BidhaaMpyaScreen() {
       errors.push('• ' + t('products.validate_category'));
     }
 
-    if (!formData.price || parseFloat(formData.price) <= 0) {
+    const buyingPrice = Number(formData.price);
+    const sellingPrice = Number(formData.expected_selling_price);
+    const stock = Number(formData.stock);
+
+    if (!formData.price || !Number.isFinite(buyingPrice) || buyingPrice <= 0) {
       errors.push('• ' + t('products.validate_price'));
     }
 
-    if (!formData.expected_selling_price || parseFloat(formData.expected_selling_price) <= 0) {
+    if (!formData.expected_selling_price || !Number.isFinite(sellingPrice) || sellingPrice <= 0) {
       errors.push('• ' + t('products.validate_selling_price'));
     }
 
-    if (!formData.stock || parseInt(formData.stock) < 0) {
+    if (!formData.stock || !Number.isInteger(stock) || stock < 0) {
       errors.push('• ' + t('products.validate_stock'));
     }
 
-    const currentPrice = parseFloat(formData.price || '0');
-    const expectedPrice = parseFloat(formData.expected_selling_price || '0');
-    
-    if (expectedPrice < currentPrice) {
+    if (sellingPrice < buyingPrice) {
       errors.push('• ' + t('products.validate_price_error'));
     }
 
@@ -1155,9 +1156,9 @@ export default function BidhaaMpyaScreen() {
 
       // Check if we're in add stock mode for existing product
       if (selectedProduct && modalMode === 'add') {
-        const quantityToAdd = parseInt(formData.stock || '0');
+        const quantityToAdd = Number(formData.stock || '0');
         
-        if (quantityToAdd <= 0) {
+        if (!Number.isInteger(quantityToAdd) || quantityToAdd <= 0) {
           Alert.alert(t('app.error'), t('products.validate_stock'));
           setLoading(false);
           return;
@@ -1169,7 +1170,7 @@ export default function BidhaaMpyaScreen() {
           Alert.alert(
             t('products.stock_add_success_title'),
             t('products.stock_add_success_message', {name: selectedProduct.name, quantity: String(quantityToAdd)}) + '\n\n' +
-            t('products.stock_add_success_stock') + ' ' + String(parseInt(selectedProduct.stock || '0') + quantityToAdd),
+            t('products.stock_add_success_stock') + ' ' + String(Number(selectedProduct.stock || '0') + quantityToAdd),
             [{ text: t('products.stock_add_success_ok'), onPress: () => resetForm() }]
           );
         }
@@ -1179,8 +1180,8 @@ export default function BidhaaMpyaScreen() {
 
       // Check if we're in edit mode
       if (selectedProduct && modalMode === 'edit') {
-        const oldStock = parseInt(selectedProduct.stock || '0');
-        const newStock = parseInt(formData.stock || '0');
+        const oldStock = Number(selectedProduct.stock || '0');
+        const newStock = Number(formData.stock || '0');
         if (newStock < oldStock) {
           Alert.alert(
             t('app.error'),
@@ -1214,8 +1215,8 @@ export default function BidhaaMpyaScreen() {
           Alert.alert(
             t('products.edit_success_title'),
             t('products.edit_success_message', {name: formData.name}) + '\n\n' +
-            t('products.add_success_price') + ' TZS ' + parseInt(formData.price).toLocaleString() + '\n' +
-            t('products.add_success_selling') + ' TZS ' + parseInt(formData.expected_selling_price).toLocaleString() + '\n' +
+            t('products.add_success_price') + ' TZS ' + Number(formData.price).toLocaleString() + '\n' +
+            t('products.add_success_selling') + ' TZS ' + Number(formData.expected_selling_price).toLocaleString() + '\n' +
             t('products.add_success_stock') + ' ' + formData.stock,
             [{ text: t('products.add_success_ok'), onPress: () => resetForm() }]
           );
@@ -1238,7 +1239,7 @@ export default function BidhaaMpyaScreen() {
           name: formData.name.trim(),
           category: formData.category,
           price: parseFloat(formData.price),
-          stock: parseInt(formData.stock) + parseInt(existingProduct.stock || '0'),
+          stock: Number(formData.stock) + Number(existingProduct.stock || '0'),
           expected_selling_price: parseFloat(formData.expected_selling_price),
           // Blank means the buying price is still unknown, so it is sent as
         };
@@ -1247,7 +1248,7 @@ export default function BidhaaMpyaScreen() {
           name: formData.name.trim(),
           category: formData.category,
           price: parseFloat(formData.price),
-          stock: parseInt(formData.stock),
+          stock: Number(formData.stock),
           expected_selling_price: parseFloat(formData.expected_selling_price),
           barcode: formData.barcode || null,
           image_url: productImageUrl || null,
@@ -1290,8 +1291,8 @@ export default function BidhaaMpyaScreen() {
       Alert.alert(
         t('products.add_success_title'),
         t('products.add_success_message', {name: formData.name}) + '\n\n' +
-        t('products.add_success_price') + ' TZS ' + parseInt(formData.price).toLocaleString() + '\n' +
-        t('products.add_success_selling') + ' TZS ' + parseInt(formData.expected_selling_price).toLocaleString() + '\n' +
+        t('products.add_success_price') + ' TZS ' + Number(formData.price).toLocaleString() + '\n' +
+        t('products.add_success_selling') + ' TZS ' + Number(formData.expected_selling_price).toLocaleString() + '\n' +
         t('products.add_success_stock') + ' ' + productData.stock,
         [
           { text: t('products.add_success_ok'), onPress: () => resetForm() },
@@ -1344,7 +1345,7 @@ export default function BidhaaMpyaScreen() {
         name: formData.name.trim(),
         category: formData.category,
         price: parseFloat(formData.price),
-        stock: parseInt(formData.stock),
+        stock: Number(formData.stock),
         expected_selling_price: parseFloat(formData.expected_selling_price),
       };
 
@@ -1459,8 +1460,8 @@ export default function BidhaaMpyaScreen() {
   }, []);
 
   const formatCurrency = useCallback((amount: string) => {
-    const num = parseInt(amount || '0');
-    return `TZS ${num.toLocaleString()}`;
+    const num = Number(amount || '0');
+    return `TZS ${(Number.isFinite(num) ? num : 0).toLocaleString()}`;
   }, []);
 
   const calculatePriceDifference = useCallback(() => {
@@ -1769,6 +1770,10 @@ export default function BidhaaMpyaScreen() {
   }
 
   const priceDiff = calculatePriceDifference();
+  const stockInputValue = Number(formData.stock);
+  const stockPreviewTotal = Number.isInteger(stockInputValue) && stockInputValue >= 0
+    ? Number(selectedProduct?.stock || 0) + stockInputValue
+    : null;
   const isFormValid = formData.name && formData.category && formData.price && 
                       formData.expected_selling_price && formData.stock;
 
@@ -2104,7 +2109,7 @@ export default function BidhaaMpyaScreen() {
                           <TextInput
                             style={styles.aiInput}
                             value={item.quantity}
-                            onChangeText={(v) => updateAIItem(item.id, 'quantity', v.replace(/[^0-9]/g, ''))}
+                            onChangeText={(v) => updateAIItem(item.id, 'quantity', v)}
                             keyboardType="numeric"
                             placeholderTextColor="#95a5a6"
                           />
@@ -2114,8 +2119,8 @@ export default function BidhaaMpyaScreen() {
                           <TextInput
                             style={styles.aiInput}
                             value={item.sellingPrice}
-                            onChangeText={(v) => updateAIItem(item.id, 'sellingPrice', v.replace(/[^0-9]/g, ''))}
-                            keyboardType="numeric"
+                            onChangeText={(v) => updateAIItem(item.id, 'sellingPrice', v)}
+                            keyboardType="decimal-pad"
                             placeholderTextColor="#95a5a6"
                           />
                         </View>
@@ -2126,8 +2131,8 @@ export default function BidhaaMpyaScreen() {
                         <TextInput
                           style={styles.aiInput}
                           value={item.buyingPrice}
-                          onChangeText={(v) => updateAIItem(item.id, 'buyingPrice', v.replace(/[^0-9]/g, ''))}
-                          keyboardType="numeric"
+                          onChangeText={(v) => updateAIItem(item.id, 'buyingPrice', v)}
+                          keyboardType="decimal-pad"
                           placeholderTextColor="#95a5a6"
                         />
                       </View>
@@ -2301,8 +2306,8 @@ export default function BidhaaMpyaScreen() {
                   style={[styles.input, styles.priceInput]}
                   placeholder={t('products.price_placeholder')}
                   value={formData.price}
-                  onChangeText={(value) => handleInputChange('price', value.replace(/[^0-9]/g, ''))}
-                  keyboardType="numeric"
+                  onChangeText={(value) => handleInputChange('price', value)}
+                  keyboardType="decimal-pad"
                   placeholderTextColor="#95a5a6"
                   editable={isPriceEditable()}
                 />
@@ -2310,7 +2315,7 @@ export default function BidhaaMpyaScreen() {
                   <View style={styles.currencyPreview}>
                     <Text style={styles.currencyText}>TZS</Text>
                     <Text style={[styles.pricePreview, styles.currentPrice]}>
-                      {parseInt(formData.price || '0').toLocaleString()}
+                      {Number(formData.price || '0').toLocaleString()}
                     </Text>
                   </View>
                 ) : null}
@@ -2332,8 +2337,8 @@ export default function BidhaaMpyaScreen() {
                   style={[styles.input, styles.priceInput]}
                   placeholder={t('products.expected_price_placeholder')}
                   value={formData.expected_selling_price}
-                  onChangeText={(value) => handleInputChange('expected_selling_price', value.replace(/[^0-9]/g, ''))}
-                  keyboardType="numeric"
+                  onChangeText={(value) => handleInputChange('expected_selling_price', value)}
+                  keyboardType="decimal-pad"
                   placeholderTextColor="#95a5a6"
                   editable={isPriceEditable()}
                 />
@@ -2341,7 +2346,7 @@ export default function BidhaaMpyaScreen() {
                   <View style={styles.currencyPreview}>
                     <Text style={styles.currencyText}>TZS</Text>
                     <Text style={[styles.pricePreview, styles.expectedPrice]}>
-                      {parseInt(formData.expected_selling_price || '0').toLocaleString()}
+                      {Number(formData.expected_selling_price || '0').toLocaleString()}
                     </Text>
                   </View>
                 ) : null}
@@ -2411,7 +2416,7 @@ export default function BidhaaMpyaScreen() {
                 style={[styles.input, receiveMode === 'scan' && { opacity: 0.5 }]}
                 placeholder={selectedProduct && modalMode === 'add' ? t('products.stock_add_placeholder') : t('products.stock_placeholder')}
                 value={formData.stock}
-                onChangeText={(value) => handleInputChange('stock', value.replace(/[^0-9]/g, ''))}
+                onChangeText={(value) => handleInputChange('stock', value)}
                 keyboardType="numeric"
                 editable={receiveMode === 'manual'}
                 placeholderTextColor="#95a5a6"
@@ -2447,7 +2452,7 @@ export default function BidhaaMpyaScreen() {
               )}
               {selectedProduct && modalMode === 'add' && (
                 <Text style={styles.currentStockInfo}>
-                  {t('products.stock_current_info', {current: selectedProduct.stock || '0', add: formData.stock || '0', total: String(parseInt(selectedProduct.stock || '0') + parseInt(formData.stock || '0'))})}
+                  {t('products.stock_current_info', {current: selectedProduct.stock || '0', add: formData.stock || '0', total: stockPreviewTotal === null ? '—' : String(stockPreviewTotal)})}
                 </Text>
               )}
               {selectedProduct && modalMode === 'edit' && (
@@ -2563,7 +2568,7 @@ export default function BidhaaMpyaScreen() {
                     )}
                     <Text style={styles.previewStock}>
                       {selectedProduct && modalMode === 'add'
-                        ? t('products.preview_stock_add', {current: selectedProduct.stock || '0', add: formData.stock || '0', total: String(parseInt(selectedProduct.stock || '0') + parseInt(formData.stock || '0'))})
+                        ? t('products.preview_stock_add', {current: selectedProduct.stock || '0', add: formData.stock || '0', total: stockPreviewTotal === null ? '—' : String(stockPreviewTotal)})
                         : selectedProduct && modalMode === 'edit'
                         ? t('products.preview_stock_edit', {new: formData.stock || '0', old: selectedProduct.stock || '0'})
                         : `${t('products.preview_stock')} ${formData.stock || '0'} ${t('products.preview_units')}`

@@ -72,7 +72,10 @@ export default function MauzoScreen() {
   // Same quantity resolution as handleUpdateSale, so the live total always
   // matches what saving would produce.
   const editUnitPriceNum = parseFloat(editForm.unit_price) || 0;
-  const editQuantityNum = parseInt(editForm.quantity, 10) || (selectedSale?.sale_items?.[0]?.quantity || 1);
+  const parsedEditQuantity = Number(editForm.quantity);
+  const editQuantityNum = Number.isInteger(parsedEditQuantity) && parsedEditQuantity > 0
+    ? parsedEditQuantity
+    : (selectedSale?.sale_items?.[0]?.quantity || 1);
   const editTotalAmount = editUnitPriceNum > 0
     ? editQuantityNum * editUnitPriceNum
     : (selectedSale?.total_amount || 0);
@@ -374,22 +377,15 @@ export default function MauzoScreen() {
         return;
       }
 
-      const quantity = parseInt(editForm.quantity) || saleItem.quantity;
-      const unit_price = parseFloat(editForm.unit_price) || saleItem.unit_price;
+      const quantity = Number(editForm.quantity);
+      const unit_price = Number(editForm.unit_price);
       
-      // Validate inputs
-      if (quantity <= 0) {
-        Alert.alert(t('app.error'), t('seller_dashboard.quantity_placeholder'));
-        return;
-      }
-      
-      if (unit_price <= 0) {
+      if (!Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(unit_price) || unit_price <= 0) {
         Alert.alert(t('app.error'), t('seller_dashboard.quantity_placeholder'));
         return;
       }
 
-      // Calculate new total
-      const newTotal = quantity * unit_price;
+      const newTotal = Math.round(quantity * unit_price * 100) / 100;
 
       // Prepare update data for sale
       const updateData: any = {
@@ -428,9 +424,43 @@ export default function MauzoScreen() {
       });
 
       if (response.ok) {
-        Alert.alert(t('app.success'), t('seller_dashboard.success_edit'));
+        const updateResult: any = await response.json().catch(() => null);
+        const stockUpdates = Array.isArray(updateResult?.stock_updates) ? updateResult.stock_updates : [];
+        if (stockUpdates.length > 0) {
+          const stockByProduct = new Map(stockUpdates.map((update: any) => [String(update.product_id), Number(update.stock)]));
+          const cachedProducts = await getCache<any[]>('products:my');
+          if (cachedProducts) {
+            await setCache('products:my', cachedProducts.map((product: any) =>
+              stockByProduct.has(String(product.id))
+                ? { ...product, stock: stockByProduct.get(String(product.id)) }
+                : product
+            ));
+          }
+        }
+
         setEditModalVisible(false);
-        loadSalesData(); // Reload data
+        await loadSalesData();
+
+        try {
+          const productResponse = await fetchWithTimeout(`${API_BASE_URL}/api/products/my`, {
+            method: 'GET',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              'ngrok-skip-browser-warning': 'true',
+            },
+          });
+          if (productResponse.ok) {
+            const productData = await productResponse.json();
+            if (Array.isArray(productData)) {
+              await setCache('products:my', productData.filter((product: any) => product && product.is_active !== false));
+            }
+          }
+        } catch (refreshError) {
+          console.warn('Sale saved but product stock refresh failed:', refreshError);
+        }
+
+        Alert.alert(t('app.success'), t('seller_dashboard.success_edit'));
       } else if (response.status === 404) {
         // Two very different 404s arrive here:
         //  * the sale is missing or belongs to another business - the API
@@ -1055,7 +1085,7 @@ export default function MauzoScreen() {
                 <TextInput
                   style={styles.formInput}
                   value={editForm.quantity}
-                  onChangeText={(text) => setEditForm({...editForm, quantity: text.replace(/[^0-9]/g, '')})}
+                  onChangeText={(text) => setEditForm({...editForm, quantity: text})}
                   keyboardType="numeric"
                   placeholder={t('seller_dashboard.quantity_placeholder')}
                 />

@@ -135,6 +135,10 @@ export default function HudumaScreen() {
       Alert.alert(t('huduma.title'), t('huduma.err_products'));
       return;
     }
+    if (selectedRows.some((row) => !Number.isInteger(row.quantity) || row.quantity < 0)) {
+      Alert.alert(t('huduma.title'), t('huduma.err_qty'));
+      return;
+    }
 
     setBusy(true);
     const response = await hudumaApi('/api/services', {
@@ -168,7 +172,7 @@ export default function HudumaScreen() {
   const saveQty = async (serviceId: string, productId: string, value: string) => {
     const quantity = Number(value);
 
-    if (!Number.isFinite(quantity) || quantity < 0) {
+    if (!Number.isInteger(quantity) || quantity < 0) {
       Alert.alert(t('huduma.title'), t('huduma.err_qty'));
       return;
     }
@@ -272,7 +276,7 @@ export default function HudumaScreen() {
     }
 
     const quantity = Number(addQty);
-    if (!Number.isFinite(quantity) || quantity < 0) {
+    if (!Number.isInteger(quantity) || quantity < 0) {
       Alert.alert(t('huduma.title'), t('huduma.err_qty'));
       return;
     }

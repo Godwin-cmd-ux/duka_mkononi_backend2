@@ -224,14 +224,15 @@ class ServiceSaleController extends BaseController
             }
 
             $serviceQuantity = $request->input('service_quantity', 1);
-            if (!is_numeric($serviceQuantity) || (float) $serviceQuantity <= 0 || (float) $serviceQuantity > 100000) {
+            if (!is_numeric($serviceQuantity) || (float) $serviceQuantity != (int) $serviceQuantity
+                || (int) $serviceQuantity <= 0 || (int) $serviceQuantity > 100000) {
                 return $this->json([
                     'success' => false,
                     'error' => 'Idadi ya huduma si sahihi',
                     'code' => 'SERVICE_QUANTITY_INVALID',
                 ], 400);
             }
-            $serviceQuantity = round((float) $serviceQuantity, 3);
+            $serviceQuantity = (int) $serviceQuantity;
 
             $sellingPrice = $request->input('selling_price');
             if (!is_numeric($sellingPrice) || (float) $sellingPrice < 0) {
@@ -292,7 +293,15 @@ class ServiceSaleController extends BaseController
                 $saleDate = '';
             }
 
-            $clientKey = substr(trim((string) $request->input('clientSaleKey', $request->input('client_key', ''))), 0, 80);
+            $clientKey = trim((string) $request->input('clientSaleKey', $request->input('client_key', '')));
+            if ($clientKey !== ''
+                && (strlen($clientKey) > 80 || preg_match('/[|\s]/', $clientKey) === 1)) {
+                return $this->json([
+                    'success' => false,
+                    'error' => 'Kumbukumbu ya mauzo si sahihi',
+                    'code' => 'INVALID_CLIENT_SALE_KEY',
+                ], 400);
+            }
 
             $result = Supabase::callFunction('create_service_sale', [
                 'p_seller_id' => $userId,

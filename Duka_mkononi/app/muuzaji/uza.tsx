@@ -295,7 +295,7 @@ export default function UzaScreen() {
     }
   };
 
-  const loadProducts = useCallback(async () => {
+  const loadProducts = useCallback(async (forceFresh = false) => {
     try {
       setLoadingProducts(true);
       setValidationErrors({});
@@ -307,11 +307,13 @@ export default function UzaScreen() {
       if (!token) {
         Alert.alert(t('app.error'), t('seller_dashboard.error_auth'));
         router.back();
-        return;
+        return false;
       }
 
-      const cached = await getCache<any>('products:my');
-      if (cached) { setProducts(cached); setFilteredProducts(cached); setLoadingProducts(false); }
+      if (!forceFresh) {
+        const cached = await getCache<any>('products:my');
+        if (cached) { setProducts(cached); setFilteredProducts(cached); setLoadingProducts(false); }
+      }
 
       // Jaribu endpoint kuu
       let productsData = [];
@@ -331,10 +333,12 @@ export default function UzaScreen() {
           console.log('✅ Main API Response received:', productsData?.length || 0, 'products');
         } else {
           console.log('⚠️ API failed:', response.status);
+          if (forceFresh) return false;
           productsData = [];
         }
       } catch (apiError) {
         console.log('⚠️ API call failed:', apiError);
+        if (forceFresh) return false;
         const cached = await getCache<any>('products:my');
         if (cached) {
           productsData = cached;
@@ -375,7 +379,7 @@ export default function UzaScreen() {
       setCache('products:my', processedProducts).catch(() => {});
       
       console.log(`✅ Loaded ${processedProducts.length} active products`);
-      
+
       if (processedProducts.length === 0) {
         Alert.alert(
           t('seller_sell.no_products'), 
@@ -384,9 +388,12 @@ export default function UzaScreen() {
         );
       }
 
+      return true;
+
     } catch (error: any) {
       console.error('❌ Error loading products:', error.message || error);
-      
+      if (forceFresh) return false;
+
       const cached = await getCache<any>('products:my');
       if (cached) { setProducts(cached); setFilteredProducts(cached); setLoadingProducts(false); return; }
 
@@ -401,7 +408,7 @@ export default function UzaScreen() {
       setLoadingProducts(false);
       setRefreshing(false);
     }
-  }, [router, businessData, userData]);
+  }, [router, businessData, userData, t]);
 
   const loadCustomers = async () => {
     try {
@@ -490,8 +497,8 @@ export default function UzaScreen() {
       return;
     }
 
-    const quantityNum = parseInt(quantity);
-    if (isNaN(quantityNum) || quantityNum <= 0) {
+    const quantityNum = Number(quantity);
+    if (!Number.isInteger(quantityNum) || quantityNum <= 0) {
       Alert.alert(t('app.error'), t('seller_dashboard.quantity_placeholder'));
       return;
     }
@@ -565,6 +572,15 @@ export default function UzaScreen() {
       t('seller_sell.added_msg', { n: quantityNum, name: selectedProduct.name }) + '\n\n' + t('seller_sell.cart_count', { n: cart.length + 1 }),
       [{text: t('app.ok')}]
     );
+  };
+
+  const stepQuantity = (direction: -1 | 1) => {
+    const current = Number(quantity);
+    if (!Number.isInteger(current) || current <= 0) {
+      Alert.alert(t('app.error'), t('seller_dashboard.quantity_placeholder'));
+      return;
+    }
+    setQuantity(String(Math.max(1, current + direction)));
   };
 
   // ✅ SCANNER: SKANI VIPANDE HALISI KWENYE KIKAPU
@@ -842,7 +858,7 @@ export default function UzaScreen() {
   };
 
   const [allocationVisible, setAllocationVisible] = useState(false);
-  const [allocationDraft, setAllocationDraft] = useState<Record<string, { fridge_id: string | null; name: string; available: number; quantity: number }[]>>({});
+  const [allocationDraft, setAllocationDraft] = useState<Record<string, { fridge_id: string | null; name: string; available: number; quantity: number | string }[]>>({});
 
   const handleSale = async () => {
     if (!validateForm()) {
@@ -885,17 +901,18 @@ export default function UzaScreen() {
         && cart.some(item => Number((byProduct[item.product_id] || {}).inside_stock || 0) > 0);
 
       if (needsAllocation) {
-        const draft: Record<string, { fridge_id: string | null; name: string; available: number; quantity: number }[]> = {};
+        const draft: Record<string, { fridge_id: string | null; name: string; available: number; quantity: number | string }[]> = {};
         cart.forEach(item => {
           const available = byProduct[item.product_id] || { outside_stock: item.quantity, fridges: [] };
           let remaining = Number(item.quantity);
           const outside = Math.min(remaining, Math.max(0, Number(available.outside_stock || 0)));
-          remaining = Math.round((remaining - outside) * 1000) / 1000;
-          const sources = [{ fridge_id: null, name: t('seller_sell.outside_stock') || 'Nje ya Friji', available: Number(available.outside_stock || 0), quantity: outside }];
+          remaining -= outside;
+          const sources = [{ fridge_id: null, name: t('seller_sell.outside_stock') || 'Nje ya Friji', available: Math.max(0, Number(available.outside_stock || 0)), quantity: outside }];
           (available.fridges || []).forEach((fridge: any) => {
-            const quantity = Math.min(remaining, Number(fridge.quantity || 0));
-            remaining = Math.round((remaining - quantity) * 1000) / 1000;
-            sources.push({ fridge_id: fridge.fridge_id, name: fridge.name, available: Number(fridge.quantity || 0), quantity });
+            const availableQuantity = Math.max(0, Number(fridge.quantity || 0));
+            const quantity = Math.min(remaining, availableQuantity);
+            remaining -= quantity;
+            sources.push({ fridge_id: fridge.fridge_id, name: fridge.name, available: availableQuantity, quantity });
           });
           draft[item.product_id] = sources;
         });
@@ -922,7 +939,7 @@ export default function UzaScreen() {
       const next = { ...prev };
       const sources = [...(next[productId] || [])];
       if (sources[sourceIndex]) {
-        sources[sourceIndex] = { ...sources[sourceIndex], quantity: Math.max(0, Number(value) || 0) };
+        sources[sourceIndex] = { ...sources[sourceIndex], quantity: value };
       }
       next[productId] = sources;
       return next;
@@ -934,7 +951,10 @@ export default function UzaScreen() {
     for (const item of cart) {
       const sources = allocationDraft[item.product_id] || [];
       const total = sources.reduce((sum, source) => sum + Number(source.quantity || 0), 0);
-      if (Math.abs(total - Number(item.quantity)) > 0.0005) {
+      const invalidSource = sources.some(source => !Number.isInteger(Number(source.quantity))
+        || Number(source.quantity) < 0
+        || Number(source.quantity) > Number(source.available || 0));
+      if (invalidSource || Math.abs(total - Number(item.quantity)) > 0.0005) {
         Alert.alert(t('app.error'), `${item.name}: ${t('seller_sell.allocation_mismatch') || 'Mgawanyo haujakamilika'}`);
         return;
       }
@@ -984,12 +1004,8 @@ export default function UzaScreen() {
         }
       }
 
-      // Idempotency key shared by every attempt of this sale. Laravel looks
-      // for a sale whose notes start with `ai_dup_<key>` and returns the
-      // ORIGINAL sale instead of creating a second one — this is what stops a
-      // double-tap or a retried request from deducting the stock twice (same
-      // fix as the Blade page: SaleController::store).
-      // Same value the scanned units were claimed with (see ensureSaleRef).
+      // Every attempt shares one exact key; the database returns the original
+      // sale without deducting stock again if a retry reaches the server.
       const clientSaleKey = ensureSaleRef();
 
       const saleData: any = {
@@ -1089,28 +1105,30 @@ export default function UzaScreen() {
       const totalAmount = calculateCartTotal();
       const customerName = formData.customer_name.trim() || t('seller_sell.missing_customer_name');
       const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
-      
-      // ✅ SASISHA PRODUCTS LIST BAADA YA MAUZO MAFANIKIO
-      // Server amepunguza stock, sasa sisi pia tusasie kwenye UI
-      const updatedProducts = products.map(product => {
-        const cartItem = cart.find(item => item.product_id === product.id);
-        if (cartItem) {
-          return {
-            ...product,
-            stock: Math.max(0, product.stock - cartItem.quantity)
-          };
-        }
-        return product;
-      });
-      
-      setProducts(updatedProducts);
-      setFilteredProducts(updatedProducts);
-      
+      const stockUpdates = Array.isArray(result.stock_updates) ? result.stock_updates : [];
+
+      if (stockUpdates.length > 0) {
+        const stockByProduct = new Map(stockUpdates.map((update: any) => [String(update.product_id), Number(update.stock)]));
+        const applyStockUpdates = (list: any[]) => list.map(product =>
+          stockByProduct.has(String(product.id))
+            ? { ...product, stock: stockByProduct.get(String(product.id)) }
+            : product
+        );
+        setProducts(applyStockUpdates);
+        setFilteredProducts(applyStockUpdates);
+        const cachedProducts = await getCache<any[]>('products:my');
+        if (cachedProducts) await setCache('products:my', applyStockUpdates(cachedProducts));
+      }
+
+      resetForm();
+      const stockRefreshed = await loadProducts(true);
+
       Alert.alert(
         t('seller_dashboard.success_sale'),
         t('seller_sell.sale_success_msg', { n: totalItems, customer: customerName }) + '\n' +
         t('seller_sell.sale_total', { amount: formatCurrency(totalAmount) }) + '\n\n' +
-        t('seller_sell.invoice', { n: invoiceNumber }),
+        t('seller_sell.invoice', { n: invoiceNumber }) +
+        (stockRefreshed ? '' : '\n\n' + t('seller_dashboard.error_network')),
         [
           {
             text: t('app.ok'),
@@ -1181,7 +1199,6 @@ export default function UzaScreen() {
     saleRef.current = null;
     setValidationErrors({});
     setSearchQuery('');
-    // LoadProducts() sio lazima tena kwa sababu tumesasishia products tayari
   };
 
   const formatCurrency = (amount: number) => {
@@ -1584,24 +1601,21 @@ export default function UzaScreen() {
                   <View style={styles.quantityInputContainer}>
                     <TouchableOpacity 
                       style={styles.quantityButtonSmall}
-                      onPress={() => setQuantity(Math.max(1, parseInt(quantity) - 1).toString())}
+                      onPress={() => stepQuantity(-1)}
                     >
                       <Ionicons name="remove" size={18} color="#e74c3c" />
                     </TouchableOpacity>
                     <TextInput
                       style={styles.quantityInput}
                       value={quantity}
-                      onChangeText={(value) => setQuantity(value.replace(/[^0-9]/g, ''))}
+                      onChangeText={setQuantity}
                       keyboardType="numeric"
                       placeholder="1"
                       maxLength={4}
                     />
                     <TouchableOpacity 
                       style={styles.quantityButtonSmall}
-                      onPress={() => {
-                        const current = parseInt(quantity) || 0;
-                        setQuantity((current + 1).toString());
-                      }}
+                      onPress={() => stepQuantity(1)}
                     >
                       <Ionicons name="add" size={18} color="#2ecc71" />
                     </TouchableOpacity>
@@ -1739,20 +1753,20 @@ export default function UzaScreen() {
               <View style={styles.dockQty}>
                 <TouchableOpacity
                   style={styles.dockQtyBtn}
-                  onPress={() => setQuantity(String(Math.max(1, (parseInt(quantity, 10) || 1) - 1)))}
+                  onPress={() => stepQuantity(-1)}
                 >
                   <Ionicons name="remove" size={16} color="#e74c3c" />
                 </TouchableOpacity>
                 <TextInput
                   style={styles.dockQtyInput}
                   value={quantity}
-                  onChangeText={(v) => setQuantity(v.replace(/[^0-9]/g, ''))}
+                  onChangeText={setQuantity}
                   keyboardType="numeric"
                   maxLength={4}
                 />
                 <TouchableOpacity
                   style={styles.dockQtyBtn}
-                  onPress={() => setQuantity(String((parseInt(quantity, 10) || 0) + 1))}
+                  onPress={() => stepQuantity(1)}
                 >
                   <Ionicons name="add" size={16} color="#2ecc71" />
                 </TouchableOpacity>

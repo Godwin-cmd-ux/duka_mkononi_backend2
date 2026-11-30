@@ -435,7 +435,7 @@ class ServiceController extends BaseController
 
         $quantity = $request->input('required_quantity', $request->input('quantity'));
 
-        if (!is_numeric($quantity) || (float) $quantity < 0) {
+        if (!is_numeric($quantity) || (float) $quantity != (int) $quantity || (int) $quantity < 0) {
             return $this->json([
                 'success' => false,
                 'error' => 'Kiasi kinachohitajika si sahihi',
@@ -645,7 +645,8 @@ class ServiceController extends BaseController
 
             $quantity = $row['required_quantity'] ?? $row['quantity'] ?? 0;
 
-            if (!is_numeric($quantity) || (float) $quantity < 0 || (float) $quantity > 1000000) {
+            if (!is_numeric($quantity) || (float) $quantity != (int) $quantity
+                || (int) $quantity < 0 || (int) $quantity > 1000000) {
                 return ['error' => 'Kiasi kinachohitajika si sahihi (kianze 0)'];
             }
 

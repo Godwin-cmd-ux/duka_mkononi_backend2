@@ -7,7 +7,6 @@ use App\Models\Customer;
 use App\Models\FridgeStock;
 use App\Models\Product;
 use App\Models\Sale;
-use App\Models\SaleItem;
 use App\Models\User;
 use App\Services\BusinessResolver;
 use App\Services\Roles;
@@ -1353,8 +1352,10 @@ OUTPUT SCHEMA (strict JSON only, no markdown fences)
             $matchedId = null;
         }
 
-        $qty = $this->parseNullableNumber($raw['quantity'] ?? null);
-        $qty = ($qty !== null && $qty > 0) ? (int) floor($qty) : null;
+        $quantity = $this->parseNullableNumber($raw['quantity'] ?? null);
+        $validQuantity = $quantity !== null && is_finite($quantity)
+            && $quantity > 0 && $quantity == floor($quantity);
+        $qty = $validQuantity ? (int) $quantity : null;
 
         $unitPrice = $this->parseNullableNumber($raw['unitPrice'] ?? null);
         if ($unitPrice !== null && $unitPrice <= 0) $unitPrice = null;
@@ -1367,6 +1368,11 @@ OUTPUT SCHEMA (strict JSON only, no markdown fences)
         $warnings = is_array($raw['warnings'] ?? null)
             ? array_map(fn($w) => substr((string) $w, 0, 300), array_slice($raw['warnings'], 0, 6))
             : [];
+
+        if (!$validQuantity && $quantity !== null) {
+            $warnings[] = 'Idadi ya mauzo ipaswe kuwa nambari nzima kubwa kuliko sifuri';
+            $needsReview = true;
+        }
 
         $product = $matchedId ? ($productIndex[$matchedId] ?? null) : null;
 
@@ -1596,9 +1602,14 @@ OUTPUT SCHEMA (strict JSON only, no markdown fences)
             $normalized = [];
             foreach ($items as $item) {
                 $productId = (string) ($item['product_id'] ?? '');
-                $qty = (int) ($item['quantity'] ?? 0);
-                $unitPrice = (float) ($item['unit_price'] ?? 0);
-                if ($productId === '' || $qty <= 0 || !is_finite($unitPrice) || $unitPrice <= 0) continue;
+                $quantityRaw = $item['quantity'] ?? null;
+                $qty = is_numeric($quantityRaw) ? (float) $quantityRaw : 0.0;
+                $unitPrice = is_numeric($item['unit_price'] ?? null) ? (float) $item['unit_price'] : 0.0;
+                if ($productId === '' || !is_finite($qty) || $qty <= 0 || $qty != floor($qty)
+                    || !is_finite($unitPrice) || $unitPrice <= 0) {
+                    return $this->json(['error' => 'Taarifa za bidhaa hazijakamilika au si sahihi', 'code' => 'INVALID_ITEMS'], 400);
+                }
+                $qty = (int) $qty;
                 // Merge duplicate product rows (AI may list the same product twice)
                 if (isset($normalized[$productId])) {
                     $normalized[$productId]['quantity'] += $qty;
@@ -1610,22 +1621,9 @@ OUTPUT SCHEMA (strict JSON only, no markdown fences)
                 return $this->json(['error' => 'Taarifa za bidhaa hazijakamilika au si sahihi', 'code' => 'INVALID_ITEMS'], 400);
             }
 
-            // Idempotency for AI commits too (double-tap protection).
-            $clientSaleKey = substr(trim((string) $request->input('clientSaleKey', '')), 0, 80);
-            if ($clientSaleKey !== '') {
-                try {
-                    $existing = Sale::where('seller_id', $userId)->where('notes', 'like', 'ai_dup_' . $clientSaleKey . '%')->select(['id', 'invoice_number', 'total_amount'])->first();
-                    if ($existing) {
-                        return $this->json([
-                            'success' => true,
-                            'duplicate' => true,
-                            'message' => 'Mauzo haya yameshahifadhiwa tayari.',
-                            'invoice_number' => $existing->invoice_number,
-                            'sale' => $existing->toArray(),
-                        ], 200);
-                    }
-                } catch (Throwable $e) {
-                }
+            $clientSaleKey = trim((string) $request->input('clientSaleKey', ''));
+            if ($clientSaleKey !== '' && (strlen($clientSaleKey) > 80 || preg_match('/[|\s]/', $clientSaleKey) === 1)) {
+                return $this->json(['error' => 'Kumbukumbu ya mauzo si sahihi', 'code' => 'INVALID_CLIENT_SALE_KEY'], 400);
             }
 
             // Validate products + stock against LIVE database values.
@@ -1737,97 +1735,56 @@ OUTPUT SCHEMA (strict JSON only, no markdown fences)
             }
 
             $invoice_number = $this->generateInvoiceNumber($userId);
-            $now = $this->isoNow();
-            $newSaleId = (string) Str::uuid();
-
-            $saleData = [
-                'id' => $newSaleId,
-                'seller_id' => $userId,
-                'branch_id' => $writeBranchId,
-                'customer_id' => $customer_id,
-                'sale_date' => trim((string) $request->input('sale_date', '')) ?: gmdate('Y-m-d'),
-                'total_amount' => $total_amount,
-                'payment_method' => trim((string) $request->input('payment_method', '')) ?: 'cash',
-                'notes' => trim((string) $request->input('notes', '')) ?: null,
-                'invoice_number' => $invoice_number,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ];
+            $saleId = (string) Str::uuid();
+            $rpcNotes = trim((string) $request->input('notes', ''));
             if ($clientSaleKey !== '') {
-                $saleData['notes'] = 'ai_dup_' . $clientSaleKey . ($saleData['notes'] ? ' | ' . $saleData['notes'] : '');
+                $rpcNotes = 'ai_dup_' . $clientSaleKey . ($rpcNotes !== '' ? ' | ' . $rpcNotes : '');
             }
 
             try {
-                Sale::create($saleData);
+                $result = Supabase::callFunction('create_business_sale', [
+                    'p_sale_id' => $saleId,
+                    'p_seller_id' => $userId,
+                    'p_business_id' => $businessId,
+                    'p_branch_id' => $writeBranchId,
+                    'p_invoice_number' => $invoice_number,
+                    'p_customer_id' => $customer_id,
+                    'p_sale_date' => trim((string) $request->input('sale_date', '')) ?: gmdate('Y-m-d'),
+                    'p_payment_method' => trim((string) $request->input('payment_method', '')) ?: 'cash',
+                    'p_notes' => $rpcNotes !== '' ? $rpcNotes : null,
+                    'p_items' => array_values($normalized),
+                    'p_client_sale_key' => $clientSaleKey !== '' ? $clientSaleKey : null,
+                ]);
             } catch (Throwable $e) {
                 $this->log($userId, 'AI_SALE_COMMIT_FAILED', '/api/sales/ai-commit', ['error' => $e->getMessage()], $ip, 'failed');
-                return $this->json(['error' => 'Hitilafu ya kuhifadhi rekodi ya mauzo', 'details' => $e->getMessage(), 'code' => 'SALE_SAVE_ERROR'], 500);
+
+                return $this->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                    'code' => 'SALE_STOCK_ERROR',
+                ], 422);
             }
 
-            $saleItems = [];
-            foreach ($normalized as $n) {
-                $saleItems[] = [
-                    'id' => (string) Str::uuid(),
-                    'sale_id' => $newSaleId,
-                    'product_id' => $n['product_id'],
-                    'quantity' => $n['quantity'],
-                    'unit_price' => $n['unit_price'],
-                    'total_price' => $n['quantity'] * $n['unit_price'],
-                    'created_at' => $now,
-                ];
-            }
-            try {
-                SaleItem::insert($saleItems);
-            } catch (Throwable $e) {
-                Sale::where('id', $newSaleId)->delete();
-                $this->log($userId, 'AI_SALE_COMMIT_FAILED', '/api/sales/ai-commit', ['error' => $e->getMessage()], $ip, 'failed');
-                return $this->json(['error' => 'Hitilafu ya kuhifadhi bidhaa za mauzo', 'details' => $e->getMessage(), 'code' => 'SALE_ITEMS_SAVE_ERROR'], 500);
-            }
+            $saleId = (string) ($result['sale']['id'] ?? $result['sale_id'] ?? $saleId);
+            $duplicate = (bool) ($result['duplicate'] ?? false);
+            $stockUpdates = is_array($result['stock_updates'] ?? null) ? $result['stock_updates'] : [];
 
-            // Stock deduction — same rules as the manual sale endpoint.
-            $stockUpdates = [];
-            foreach ($normalized as $n) {
-                try {
-                    $current = Product::where('id', $n['product_id'])->select(['stock'])->first();
-                    if ($current) {
-                        $newStock = $current->stock - $n['quantity'];
-                        Product::where('id', $n['product_id'])->update(['stock' => $newStock, 'updated_at' => $this->isoNow()]);
-                        $stockUpdates[] = ['product_id' => $n['product_id'], 'old_stock' => $current->stock, 'new_stock' => $newStock, 'quantity_sold' => $n['quantity']];
-                    }
-                } catch (Throwable $sErr) {
-                }
-            }
-
-            // Customer purchase stats (same as manual sales).
-            if ($customer_id) {
-                try {
-                    $currentCustomer = Customer::where('id', $customer_id)->select(['total_purchases', 'purchases_count'])->first();
-                    if ($currentCustomer) {
-                        Customer::where('id', $customer_id)->update([
-                            'total_purchases' => ($currentCustomer->total_purchases ?? 0) + $total_amount,
-                            'purchases_count' => ($currentCustomer->purchases_count ?? 0) + 1,
-                            'last_purchase_date' => $this->isoNow(),
-                            'updated_at' => $this->isoNow(),
-                        ]);
-                    }
-                } catch (Throwable $e) {
-                }
-            }
-
-            $this->log($userId, 'AI_SALE_COMMIT', '/api/sales/ai-commit', [
-                'sale_id' => $newSaleId,
+            $this->log($userId, $duplicate ? 'SALE_DUPLICATE_SUPPRESSED' : 'AI_SALE_COMMIT', '/api/sales/ai-commit', [
+                'sale_id' => $saleId,
                 'invoice_number' => $invoice_number,
-                'total_amount' => $total_amount,
-                'items_count' => count($saleItems),
+                'total_amount' => $result['total_amount'] ?? $total_amount,
+                'items_count' => count($normalized),
                 'stock_updates' => $stockUpdates,
             ], $ip, 'success');
 
             return $this->json([
                 'success' => true,
-                'message' => 'Mauzo ya AI yamekamilika kikamilifu!',
-                'invoice_number' => $invoice_number,
-                'sale' => ['id' => $newSaleId, 'invoice_number' => $invoice_number, 'total_amount' => $total_amount],
-            ], 201);
+                'duplicate' => $duplicate,
+                'message' => $duplicate ? 'Mauzo haya yameshahifadhiwa tayari.' : 'Mauzo ya AI yamekamilika kikamilifu!',
+                'invoice_number' => $result['sale']['invoice_number'] ?? $invoice_number,
+                'sale' => $result['sale'] ?? ['id' => $saleId, 'invoice_number' => $invoice_number, 'total_amount' => $total_amount],
+                'stock_updates' => $stockUpdates,
+            ], $duplicate ? 200 : 201);
         } catch (Throwable $error) {
             $this->log($this->userId($request), 'AI_SALE_COMMIT_ERROR', '/api/sales/ai-commit', [
                 'error' => $error->getMessage(),

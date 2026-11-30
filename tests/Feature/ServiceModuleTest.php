@@ -145,7 +145,7 @@ class ServiceModuleTest extends TestCase
                 'selling_price' => 30000,
                 'consumables' => [['product_id' => self::PRODUCT, 'quantity' => 2]],
                 'payment_method' => 'cash',
-                'clientSaleKey' => 'uza-huduma-test-1',
+                'clientSaleKey' => str_repeat('k', 80),
             ])
             ->assertStatus(201)
             ->assertJson(['success' => true, 'duplicate' => false])
@@ -161,7 +161,9 @@ class ServiceModuleTest extends TestCase
             return $body['p_business_id'] === self::BUSINESS
                 && $body['p_seller_id'] === self::SELLER
                 && $body['p_service_id'] === self::SERVICE
+                && $body['p_service_quantity'] === 1
                 && $body['p_consumables'] === [['product_id' => self::PRODUCT, 'quantity' => 2.0]]
+                && $body['p_client_key'] === str_repeat('k', 80)
                 && !isset($body['business_id']);
         });
     }
@@ -253,6 +255,111 @@ class ServiceModuleTest extends TestCase
                 'duplicate' => true,
                 'invoice_number' => 'SRV-20261105-ABCDEF12',
             ]);
+    }
+
+    public function test_fractional_service_units_are_rejected_before_stock_is_touched(): void
+    {
+        $this->fakeSupabase([
+            'services' => [$this->service()],
+            'products' => [$this->product(['stock' => 10])],
+        ]);
+
+        $this->withHeader('Authorization', $this->bearer('seller'))
+            ->postJson('/api/service-sales', [
+                'service_id' => self::SERVICE,
+                'service_quantity' => 1.5,
+                'selling_price' => 30000,
+                'consumables' => [['product_id' => self::PRODUCT, 'quantity' => 2]],
+            ])
+            ->assertStatus(400)
+            ->assertJson(['code' => 'SERVICE_QUANTITY_INVALID']);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/rpc/create_service_sale'));
+    }
+
+    public function test_invalid_service_sale_keys_are_rejected_without_truncation(): void
+    {
+        $this->fakeSupabase([
+            'services' => [$this->service()],
+            'products' => [$this->product(['stock' => 10])],
+        ]);
+
+        foreach ([str_repeat('x', 81), 'sale key', 'sale|key'] as $key) {
+            $this->withHeader('Authorization', $this->bearer('seller'))
+                ->postJson('/api/service-sales', [
+                    'service_id' => self::SERVICE,
+                    'selling_price' => 30000,
+                    'consumables' => [['product_id' => self::PRODUCT, 'quantity' => 1]],
+                    'clientSaleKey' => $key,
+                ])
+                ->assertStatus(400)
+                ->assertJson(['code' => 'INVALID_CLIENT_SALE_KEY']);
+        }
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/rpc/create_service_sale'));
+    }
+
+    public function test_fractional_recipe_is_rejected_when_creating_a_service(): void
+    {
+        $this->fakeSupabase([
+            'user' => $this->user(['role' => 'admin']),
+            'products' => [$this->product()],
+        ]);
+
+        $this->withHeader('Authorization', $this->bearer('admin'))
+            ->postJson('/api/services', [
+                'name' => 'Kusuka nywele',
+                'consumables' => [['product_id' => self::PRODUCT, 'required_quantity' => 1.5]],
+            ])
+            ->assertStatus(400)
+            ->assertJson(['code' => 'INVALID_CONSUMABLES']);
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST'
+            && str_ends_with((string) parse_url($request->url(), PHP_URL_PATH), '/services'));
+    }
+
+    public function test_fractional_recipe_is_rejected_when_adding_a_consumable(): void
+    {
+        $this->fakeSupabase([
+            'user' => $this->user(['role' => 'admin']),
+            'services' => [$this->service()],
+            'products' => [$this->product()],
+        ]);
+
+        $this->withHeader('Authorization', $this->bearer('admin'))
+            ->postJson('/api/services/' . self::SERVICE . '/consumables', [
+                'product_id' => self::PRODUCT,
+                'required_quantity' => 1.5,
+            ])
+            ->assertStatus(400)
+            ->assertJson(['code' => 'INVALID_CONSUMABLES']);
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST'
+            && str_ends_with((string) parse_url($request->url(), PHP_URL_PATH), '/consumables'));
+    }
+
+    public function test_fractional_recipe_is_rejected_when_updating_one_consumable(): void
+    {
+        $this->fakeSupabase([
+            'user' => $this->user(['role' => 'admin']),
+            'services' => [$this->service()],
+            'consumables' => [[
+                'id' => 'consumable-1',
+                'service_id' => self::SERVICE,
+                'product_id' => self::PRODUCT,
+                'required_quantity' => 2,
+            ]],
+        ]);
+
+        $this->withHeader('Authorization', $this->bearer('admin'))
+            ->putJson('/api/services/' . self::SERVICE . '/consumables/' . self::PRODUCT, [
+                'required_quantity' => 1.5,
+            ])
+            ->assertStatus(400)
+            ->assertJson(['code' => 'INVALID_QUANTITY']);
+
+        Http::assertNotSent(fn ($request) => $request->method() === 'PUT'
+            && str_ends_with((string) parse_url($request->url(), PHP_URL_PATH), self::PRODUCT));
     }
 
     /* ------------------------------------------------------------------ */
