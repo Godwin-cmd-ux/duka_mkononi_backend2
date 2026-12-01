@@ -378,6 +378,7 @@
     "security_note": "अपनी जानकारी सुरक्षित रखें"
   },
   "admin_dashboard": {
+    "invite_seller": "विक्रेता को आमंत्रित करें",
     "title": "प्रशासक डैशबोर्ड",
     "total_products": "Total Products",
     "total_sales": "Total Sales",

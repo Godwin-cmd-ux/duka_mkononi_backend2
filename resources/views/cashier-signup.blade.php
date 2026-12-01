@@ -217,6 +217,14 @@
     });
     $('invitationCode').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); lookupInvitation(); } });
     $('changeInviteBtn').addEventListener('click', () => { clearTimeout(lookupTimer); lookupSequence++; $('invitationCode').value = ''; clearInvitation(); $('invitationCode').focus(); });
+
+    // Invitation links (.../cashier-signup?code=DMXXXXXXXX) prefill and look up
+    // the code, so an admin can share one link instead of dictating a code.
+    const linkedCode = normalizeCode(new URLSearchParams(window.location.search).get('code') || '');
+    if (linkedCode) {
+        $('invitationCode').value = linkedCode;
+        if (linkedCode.length === 10) lookupInvitation();
+    }
     $('confirmInviteBtn').addEventListener('click', () => { if (invitation && !loading) goToStep(2); });
 
     function getPersonalValues() { return {full_name:fields.full_name.value.trim(), email:fields.email.value.trim(), phone:fields.phone.value.trim(), password:fields.password.value, confirm_password:fields.confirmPassword.value}; }

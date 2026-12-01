@@ -1622,6 +1622,7 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
                 invitations.unshift(data.invitation);
                 renderInvitations();
                 $('inviteGeneratedCode').value = data.invitation.code;
+                $('inviteGeneratedLink').value = invitationLink(data.invitation.code);
                 $('inviteGeneratedPanel').style.display = 'block';
             } catch (error) {
                 showAlert(t('msimamizi_index.alert_error_title'), error.message || t('msimamizi_index.invite_create_failed'));
@@ -1629,6 +1630,25 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
                 inviteBusy = false;
                 $('inviteGenerateBtn').disabled = false;
                 $('inviteGenerateBtn').textContent = t('msimamizi_index.invite_generate');
+            }
+        }
+
+        // The seller signup page reads ?code=, so an admin can send one link
+        // instead of dictating a code.
+        function invitationLink(code) {
+            return window.location.origin + '/cashier-signup?code=' + encodeURIComponent(code);
+        }
+
+        async function copyInvitationLink() {
+            const link = $('inviteGeneratedLink').value;
+            if (!link) return;
+            try {
+                await navigator.clipboard.writeText(link);
+                showAlert(t('msimamizi_index.alert_success_title'), 'Kiungo kimenakiliwa.');
+            } catch (error) {
+                $('inviteGeneratedLink').focus();
+                $('inviteGeneratedLink').select();
+                showAlert(t('msimamizi_index.alert_error_title'), 'Nakili kiungo kwa mkono kwa kutumia Ctrl+C.');
             }
         }
 
@@ -2086,6 +2106,11 @@ avatarEl.innerHTML = `<img src="${escapeHtml(user.business_logo_url)}" style="wi
                 <div style="display:flex;gap:8px;">
                     <input id="inviteGeneratedCode" readonly style="flex:1;min-width:0;padding:10px;border:1px solid #b7e4c8;border-radius:9px;font-weight:800;letter-spacing:1px;background:white;">
                     <button type="button" style="border:none;background:#27ae60;color:white;border-radius:9px;padding:10px 12px;font-weight:700;cursor:pointer;" onclick="copyInvitationCode()">Nakili</button>
+                </div>
+                <div style="font-size:12px;font-weight:700;color:#1e8449;margin:12px 0 6px;">Kiungo cha Mwaliko</div>
+                <div style="display:flex;gap:8px;">
+                    <input id="inviteGeneratedLink" readonly style="flex:1;min-width:0;padding:10px;border:1px solid #b7e4c8;border-radius:9px;font-size:11.5px;background:white;">
+                    <button type="button" style="border:none;background:#27ae60;color:white;border-radius:9px;padding:10px 12px;font-weight:700;cursor:pointer;" onclick="copyInvitationLink()">Nakili Kiungo</button>
                 </div>
             </div>
             <div style="font-size:14px;font-weight:800;color:#2c3e50;margin:22px 0 6px;">Mialiko ya Hivi Karibuni</div>

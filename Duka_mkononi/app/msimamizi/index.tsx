@@ -1362,8 +1362,21 @@ export default function MsimamiziHomeScreen() {
           <Text style={styles.sectionTitle}>
             {t('admin_dashboard.sellers')}
           </Text>
-          <View style={styles.sellerCountBadge}>
-            <Text style={styles.sellerCountText}>{sellersData.length}</Text>
+          <View style={styles.sectionHeaderActions}>
+            {/* Always rendered: inviting a seller must not depend on whether
+                the business has branches. */}
+            <TouchableOpacity
+              style={styles.inviteButton}
+              onPress={() => router.push('/msimamizi/alika-muuzaji' as any)}
+              accessibilityRole="button"
+              accessibilityLabel={t('admin_dashboard.invite_seller')}
+            >
+              <Ionicons name="person-add" size={14} color="#ffffff" />
+              <Text style={styles.inviteButtonText}>{t('admin_dashboard.invite_seller')}</Text>
+            </TouchableOpacity>
+            <View style={styles.sellerCountBadge}>
+              <Text style={styles.sellerCountText}>{sellersData.length}</Text>
+            </View>
           </View>
         </View>
         
@@ -2287,6 +2300,26 @@ const makeStyles = (tc: ThemeColors) => StyleSheet.create({
     fontSize: 12,
     fontWeight: 'bold',
     color: 'white',
+  },
+  sectionHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  inviteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#2ecc71',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  inviteButtonText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#ffffff',
   },
   // Seller Card Styles
   sellerCard: {

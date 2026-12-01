@@ -378,6 +378,7 @@
     "security_note": "Halten Sie Ihre Informationen sicher"
   },
   "admin_dashboard": {
+    "invite_seller": "Verkäufer einladen",
     "title": "Admin-Dashboard",
     "manage_system": "System Verwalten",
     "logout": "Abmelden",

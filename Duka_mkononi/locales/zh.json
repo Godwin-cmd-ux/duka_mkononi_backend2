@@ -377,6 +377,7 @@
     "security_note": "确保您的信息安全"
   },
   "admin_dashboard": {
+    "invite_seller": "邀请卖家",
     "title": "管理员仪表板",
     "manage_system": "管理系统",
     "logout": "退出",

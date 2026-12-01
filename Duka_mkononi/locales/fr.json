@@ -378,6 +378,7 @@
     "security_note": "Gardez vos informations en sécurité"
   },
   "admin_dashboard": {
+    "invite_seller": "Inviter un vendeur",
     "title": "Tableau de Bord Administrateur",
     "total_products": "Total Products",
     "total_sales": "Total Sales",

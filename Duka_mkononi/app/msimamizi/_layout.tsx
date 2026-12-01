@@ -89,6 +89,9 @@ export default function MsimamiziLayout() {
       <Tabs.Screen name="huduma" options={{ href: null }} />
       {/* Settings opens from the dashboard gear; it is not a tab. */}
       <Tabs.Screen name="mipangilio" options={{ href: null }} />
+      {/* Invitations open from the sellers section of the dashboard; it is not
+          a tab, and it stays reachable for businesses with or without branches. */}
+      <Tabs.Screen name="alika-muuzaji" options={{ href: null }} />
     </Tabs>
     </TabSwipe>
   );

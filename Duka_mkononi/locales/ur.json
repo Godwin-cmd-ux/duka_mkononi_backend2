@@ -378,6 +378,7 @@
     "security_note": "اپنی معلومات کو محفوظ رکھیں"
   },
   "admin_dashboard": {
+    "invite_seller": "بیچنے والے کو مدعو کریں",
     "title": "منتظم ڈیش بورڈ",
     "total_products": "Total Products",
     "total_sales": "Total Sales",

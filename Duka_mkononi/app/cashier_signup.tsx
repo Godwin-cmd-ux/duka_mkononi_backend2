@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     Alert,
     KeyboardAvoidingView,
@@ -142,8 +142,8 @@ export default function CashierSignup() {
         setInvitationError('');
     };
 
-    const lookupInvitation = async () => {
-        const code = invitationCode.trim();
+    const lookupInvitation = async (rawCode?: string) => {
+        const code = (rawCode ?? invitationCode).trim();
         if (!code) {
             setInvitationError(text('seller_signup.invitation_required', 'Weka msimbo wa mwaliko uliopokea kwa msimamizi.'));
             return;
@@ -182,6 +182,20 @@ export default function CashierSignup() {
             setInvitationLoading(false);
         }
     };
+
+    // Invitation links (.../cashier_signup?code=DMXXXXXXXX) arrive with the code
+    // already chosen, so look it up instead of making the seller retype it.
+    const linkedCode = String(
+        Array.isArray(params.code) ? params.code[0] : params.code || ''
+    ).trim().toUpperCase();
+
+    useEffect(() => {
+        if (!linkedCode) return;
+        setInvitationCode(linkedCode);
+        lookupInvitation(linkedCode);
+        // Runs once for the code the link carried.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linkedCode]);
 
     const confirmInvitation = () => {
         if (!invitation || invitationLoading) return;
@@ -420,13 +434,13 @@ export default function CashierSignup() {
                                 cursorColor="#2ecc71"
                                 selectionColor="rgba(46, 204, 113, 0.3)"
                                 textAlignVertical="center"
-                                onSubmitEditing={lookupInvitation}
+                                onSubmitEditing={() => lookupInvitation()}
                                 returnKeyType="search"
                             />
 
                             <TouchableOpacity
                                 style={[styles.lookupButton, invitationLoading && styles.disabledButton]}
-                                onPress={lookupInvitation}
+                                onPress={() => lookupInvitation()}
                                 disabled={invitationLoading}
                             >
                                 {invitationLoading ? (

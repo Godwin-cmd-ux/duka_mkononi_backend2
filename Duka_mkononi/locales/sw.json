@@ -378,6 +378,7 @@
     "security_note": "Hakikisha usalama wa taarifa zako"
   },
   "admin_dashboard": {
+    "invite_seller": "Alika Muuzaji",
     "title": "Dashboard ya Msimamizi",
     "manage_system": "Simamia Mfumo",
     "logout": "Toka",
