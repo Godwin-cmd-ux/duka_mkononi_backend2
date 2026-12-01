@@ -1,21 +1,19 @@
 /**
  * API Base URL — the Laravel backend that serves Duka Mkononi.
  *
- * Requests go through the branded https://www.dukamkononi.com domain. It
- * resolves via Cloudflare to the SAME backend as the Render hostname, but www
- * also publishes IPv6 (AAAA) records while the Render hostname is IPv4-only.
- *
- * Some mobile carriers (e.g. Halotel) advertise IPv6 but route it badly, so a
- * native fetch can stall on the IPv6 address until it times out — the user sees
- * a bare "Aborted" error — while a browser succeeds because it races IPv4 and
- * IPv6. If that regression appears, the Render hostname remains the fallback
- * (see API_FALLBACK_URL) to avoid that path.
+ * Must be the APEX host (https://dukamkononi.com), never `www`: Cloudflare
+ * 301s (307 for POST) every `www.dukamkononi.com/api/*` request to the apex,
+ * and a cross-origin redirect drops the `Authorization` header. Login kept
+ * working (it carries no token and a 307 preserves the POST body) while every
+ * authenticated call arrived without its bearer token — the API answered 401
+ * "Token inahitajika", so the app cleared the session ("login again") or showed
+ * empty screens.
  *
  * For local development against `php artisan serve`, temporarily override this
  * value (e.g. Android emulator: http://10.0.2.2:8000).
  */
 export const API_BASE_URL: string =
-  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://www.dukamkononi.com';
+  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://dukamkononi.com';
 
 /**
  * Fallback host, used only if the primary host is unreachable. It resolves to
