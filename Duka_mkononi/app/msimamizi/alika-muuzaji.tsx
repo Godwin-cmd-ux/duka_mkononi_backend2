@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Clipboard,
   RefreshControl,
   ScrollView,
   Share,
@@ -76,6 +77,7 @@ export default function AlikaMuuzajiScreen() {
   const [expiryDays, setExpiryDays] = useState(30);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [generated, setGenerated] = useState<Invitation | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const L = useCallback(
     (key: string, fallback: string) => {
@@ -221,6 +223,19 @@ export default function AlikaMuuzajiScreen() {
       );
     } finally {
       setGenerating(false);
+    }
+  };
+
+  // React Native's Clipboard still ships inside the app's native runtime, so a
+  // copy button can be delivered over the air without a new build (unlike
+  // expo-clipboard, which would need a native rebuild first).
+  const copyCode = async (code: string) => {
+    try {
+      Clipboard.setString(code);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode((current) => (current === code ? null : current)), 2000);
+    } catch {
+      await Share.share({ message: code });
     }
   };
 
@@ -450,12 +465,31 @@ export default function AlikaMuuzajiScreen() {
                 <Text style={styles.link} selectable>
                   {invitationLink(generated.code)}
                 </Text>
-                <TouchableOpacity onPress={() => share(generated)} style={styles.shareButton}>
-                  <Ionicons name="share-social" size={16} color="#1e8449" />
-                  <Text style={styles.shareButtonText}>
-                    {L('msimamizi_alika.share', 'Tuma / Nakili Kiungo')}
-                  </Text>
-                </TouchableOpacity>
+                <View style={styles.resultActions}>
+                  <TouchableOpacity
+                    onPress={() => copyCode(generated.code)}
+                    style={styles.copyButton}
+                    accessibilityRole="button"
+                    accessibilityLabel={L('msimamizi_alika.copy_code', 'Nakili Msimbo')}
+                  >
+                    <Ionicons
+                      name={copiedCode === generated.code ? 'checkmark-circle' : 'copy-outline'}
+                      size={16}
+                      color={colors.ink}
+                    />
+                    <Text style={styles.copyButtonText}>
+                      {copiedCode === generated.code
+                        ? L('msimamizi_alika.code_copied', 'Msimbo umenakiliwa')
+                        : L('msimamizi_alika.copy_code', 'Nakili Msimbo')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => share(generated)} style={styles.shareButton}>
+                    <Ionicons name="share-social" size={16} color="#1e8449" />
+                    <Text style={styles.shareButtonText}>
+                      {L('msimamizi_alika.share', 'Tuma / Nakili Kiungo')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
                 {generated.status !== 'active' ? (
                   <Text style={styles.warnText}>{statusLabel(generated.status)}</Text>
                 ) : null}
@@ -485,6 +519,21 @@ export default function AlikaMuuzajiScreen() {
                       </Text>
                     </View>
                     <View style={styles.rowActions}>
+                      <TouchableOpacity
+                        onPress={() => copyCode(invitation.code)}
+                        style={styles.iconButton}
+                        accessibilityLabel={L('msimamizi_alika.copy_code', 'Nakili Msimbo')}
+                      >
+                        <Ionicons
+                          name={
+                            copiedCode === invitation.code
+                              ? 'checkmark-circle-outline'
+                              : 'copy-outline'
+                          }
+                          size={18}
+                          color={copiedCode === invitation.code ? colors.success : colors.primary}
+                        />
+                      </TouchableOpacity>
                       <TouchableOpacity
                         onPress={() => share(invitation)}
                         style={styles.iconButton}
@@ -608,12 +657,26 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.ink,
     },
     link: { fontSize: 12, color: colors.muted, lineHeight: 17 },
-    shareButton: {
+    resultActions: { flexDirection: 'row', gap: 8, marginTop: 6 },
+    copyButton: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 7,
-      marginTop: 6,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.line2,
+      borderRadius: 12,
+      paddingVertical: 11,
+    },
+    copyButtonText: { fontSize: 13.5, fontWeight: '800', color: colors.ink },
+    shareButton: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
       backgroundColor: '#eafaf0',
       borderWidth: 1,
       borderColor: '#b7e4c8',
